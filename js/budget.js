@@ -2,6 +2,7 @@
 const Budget = (() => {
     let currentTrip = null;
     let editingExpenseIdx = null;
+    let selectedCategory = null;
 
     const categoryColors = {
         transport: 'var(--bcat-transport)',
@@ -230,44 +231,63 @@ const Budget = (() => {
         return rows.sort((a, b) => a.date.localeCompare(b.date));
     }
 
+    function selectCategory(category) {
+        selectedCategory = selectedCategory === category ? null : category;
+        renderChart();
+        renderExpenses();
+    }
+
     function renderChart() {
         const container = document.getElementById('budgetChart');
-        const openCategories = new Set(Array.from(container.querySelectorAll('details[open]')).map(el => el.dataset.category));
         const totals = getCategoryTotals();
         const maxAmount = Math.max(...Object.values(totals), 1);
         const labels = { transport: '교통', accommodation: '숙박', food: '음식 및 음료', activities: '활동', shopping: '쇼핑', other: '기타' };
+        const addButton = document.getElementById('btnAddExpense');
+        if (addButton) {
+            let toolbar = document.getElementById('budgetCategoryToolbar');
+            if (!toolbar) {
+                toolbar = document.createElement('div');
+                toolbar.id = 'budgetCategoryToolbar';
+                toolbar.style.cssText = 'display:flex;justify-content:flex-end;margin:0 0 12px;';
+                container.parentNode.insertBefore(toolbar, container);
+            }
+            toolbar.appendChild(addButton);
+        }
         container.innerHTML = Object.keys(categoryLabels).map(cat => {
             const amount = totals[cat] || 0;
-            const pct = (amount / maxAmount) * 100;
-            const rows = getCategoryDetails(cat);
-            const items = rows.map(row => {
-                const money = row.unentered ? '금액 미입력' : formatDetailMoney(row.amount) + (row.estimate ? ' (추정)' : '');
-                return '<li style="padding:12px 0;border-top:1px solid var(--border-color,#ddd);list-style:none;overflow-wrap:anywhere">'
-                    + '<div style="font-weight:600">' + escapeHtml(row.title || '이름 없음') + '</div>'
-                    + '<div style="margin-top:5px;font-size:0.85rem">' + escapeHtml(row.date) + ' · ' + row.source + '</div>'
-                    + '<div style="margin-top:5px;font-weight:700">' + escapeHtml(money) + '</div>'
-                    + (row.note ? '<div style="margin-top:6px;font-size:0.85rem;line-height:1.6;white-space:pre-wrap">' + escapeHtml(row.note) + '</div>' : '')
-                    + '</li>';
-            }).join('');
-            return '<details class="budget-chart-item" data-category="' + cat + '" ' + (openCategories.has(cat) ? 'open' : '') + ' style="align-self:start;min-width:0">'
-                + '<summary style="cursor:pointer;list-style:none;min-height:44px">'
-                + '<div class="budget-chart-item-header"><span class="budget-chart-item-label">' + labels[cat] + ' ▾</span>'
+            const pct = amount / maxAmount * 100;
+            const active = selectedCategory === cat;
+            return '<button type="button" class="budget-chart-item" aria-pressed="' + active + '" onclick="Budget.selectCategory(\'' + cat + '\')" style="text-align:left;font:inherit;color:inherit;cursor:pointer;min-width:0;' + (active ? 'outline:2px solid var(--accent,#cf8649);' : '') + '">'
+                + '<div class="budget-chart-item-header"><span class="budget-chart-item-label">' + labels[cat] + (active ? ' ▴' : ' ▾') + '</span>'
                 + '<span class="budget-chart-item-amount">' + formatDetailMoney(amount) + '</span></div>'
-                + '<div class="budget-chart-bar"><div class="budget-chart-bar-fill" style="width:' + pct + '%;background:' + categoryColors[cat] + '"></div></div>'
-                + '</summary><div style="margin-top:12px"><div style="font-size:0.85rem">상세 ' + rows.length + '건 · 합계 ' + formatDetailMoney(amount) + '</div>'
-                + (rows.length ? '<ul style="padding:0;margin:8px 0 0">' + items + '</ul>' : '<p>아직 등록된 내역이 없습니다.</p>')
-                + '</div></details>';
+                + '<div class="budget-chart-bar"><div class="budget-chart-bar-fill" style="width:' + pct + '%;background:' + categoryColors[cat] + '"></div></div></button>';
         }).join('');
+    }
+
+    function renderSelectedCategory(container) {
+        const rows = getCategoryDetails(selectedCategory);
+        const labels = { transport: '교통', accommodation: '숙박', food: '음식 및 음료', activities: '활동', shopping: '쇼핑', other: '기타' };
+        const total = getCategoryTotals()[selectedCategory] || 0;
+        container.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px"><h4 style="margin:0">' + labels[selectedCategory] + ' 상세 · ' + rows.length + '건 · ' + formatDetailMoney(total) + '</h4><button class="btn btn-small" onclick="Budget.selectCategory(\'' + selectedCategory + '\')">전체 비용 보기</button></div>'
+            + (rows.length ? rows.map(row => {
+                const money = row.unentered ? '금액 미입력' : formatDetailMoney(row.amount) + (row.estimate ? ' (추정)' : '');
+                return '<article class="expense-item" style="display:block;padding:16px;margin-bottom:12px;overflow-wrap:anywhere">'
+                    + '<div style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap"><strong>' + escapeHtml(row.title || '이름 없음') + '</strong><strong>' + escapeHtml(money) + '</strong></div>'
+                    + '<p style="margin:8px 0;font-size:0.9rem">' + escapeHtml(row.date) + ' · ' + row.source + '</p>'
+                    + (row.note ? '<div style="font-size:0.9rem;line-height:1.7;white-space:pre-wrap">' + escapeHtml(row.note) + '</div>' : '')
+                    + '</article>';
+            }).join('') : '<p>아직 등록된 내역이 없습니다.</p>');
     }
 
     function renderExpenses() {
         const container = document.getElementById('expensesList');
+        if (selectedCategory) { renderSelectedCategory(container); return; }
         if (currentTrip.expenses.length === 0) {
             container.innerHTML = `
                 <div class="empty-state">
                     <i class="fa-solid fa-receipt"></i>
                     <p>No expenses tracked yet.</p>
-                    <button class="btn btn-small" onclick="Budget.openExpenseModal()"><i class="fa-solid fa-plus"></i> Add Expense</button>
+
                 </div>
             `;
             return;
@@ -316,6 +336,7 @@ const Budget = (() => {
     }
 
     function update(trip) {
+        if (currentTrip && currentTrip.id !== trip.id) selectedCategory = null;
         currentTrip = trip;
         render();
     }
@@ -332,6 +353,8 @@ const Budget = (() => {
         getReservationTotal,
         getActivityTotal,
         getCurrencySymbol,
+        selectCategory,
     };
 })();
+
 
