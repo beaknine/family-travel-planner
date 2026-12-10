@@ -191,26 +191,72 @@ const Budget = (() => {
         }
     }
 
+    function formatDetailMoney(value) {
+        const code = currentTrip.budgetCurrency || 'USD';
+        const number = Number(value) || 0;
+        return new Intl.NumberFormat('ko-KR', {
+            style: 'currency', currency: code,
+            maximumFractionDigits: code === 'KRW' ? 0 : 2
+        }).format(number);
+    }
+
+    function getCategoryDetails(category) {
+        const rows = [];
+        const reservationCategories = { flight: 'transport', train: 'transport', bus: 'transport', rental: 'transport', hotel: 'accommodation', other: 'other' };
+        const activityCategories = { food: 'food', sightseeing: 'activities', activity: 'activities', transport: 'transport', lodging: 'accommodation', shopping: 'shopping', other: 'other' };
+        (currentTrip.reservations || []).forEach(r => {
+            if ((reservationCategories[r.type] || 'other') !== category) return;
+            let dates = r.date || '';
+            if (r.type === 'hotel' && r.checkIn && r.checkOut) {
+                const nights = Math.round((Date.parse(r.checkOut + 'T00:00:00Z') - Date.parse(r.checkIn + 'T00:00:00Z')) / 86400000);
+                dates = r.checkIn + ' → ' + r.checkOut + (nights > 0 ? ' · ' + nights + '박' : '');
+            }
+            rows.push({ title: r.title, date: dates, amount: r.cost || 0,
+                note: r.notes || '', source: '예약', unentered: !r.cost, estimate: !!r.costIsEstimate });
+        });
+        (currentTrip.expenses || []).forEach(e => {
+            if ((e.category || 'other') === category) rows.push({
+                title: e.description, date: e.date || '', amount: e.amount || 0,
+                note: e.notes || '', source: '직접 입력', currency: e.currency
+            });
+        });
+        (currentTrip.days || []).forEach(day => {
+            (day.activities || []).forEach(a => {
+                if (a.excludeFromBudget || !a.cost || (activityCategories[a.category] || 'other') !== category) return;
+                rows.push({ title: a.title, date: day.date, amount: a.cost,
+                    note: a.description || '', source: '일정' });
+            });
+        });
+        return rows.sort((a, b) => a.date.localeCompare(b.date));
+    }
+
     function renderChart() {
         const container = document.getElementById('budgetChart');
+        const openCategories = new Set(Array.from(container.querySelectorAll('details[open]')).map(el => el.dataset.category));
         const totals = getCategoryTotals();
         const maxAmount = Math.max(...Object.values(totals), 1);
-        const sym = getCurrencySymbol(currentTrip.budgetCurrency);
-
+        const labels = { transport: '교통', accommodation: '숙박', food: '음식 및 음료', activities: '활동', shopping: '쇼핑', other: '기타' };
         container.innerHTML = Object.keys(categoryLabels).map(cat => {
             const amount = totals[cat] || 0;
             const pct = (amount / maxAmount) * 100;
-            return `
-                <div class="budget-chart-item">
-                    <div class="budget-chart-item-header">
-                        <span class="budget-chart-item-label">${categoryLabels[cat]}</span>
-                        <span class="budget-chart-item-amount">${sym}${amount.toFixed(amount % 1 === 0 ? 0 : 2)}</span>
-                    </div>
-                    <div class="budget-chart-bar">
-                        <div class="budget-chart-bar-fill" style="width: ${pct}%; background: ${categoryColors[cat]}"></div>
-                    </div>
-                </div>
-            `;
+            const rows = getCategoryDetails(cat);
+            const items = rows.map(row => {
+                const money = row.unentered ? '금액 미입력' : formatDetailMoney(row.amount) + (row.estimate ? ' (추정)' : '');
+                return '<li style="padding:12px 0;border-top:1px solid var(--border-color,#ddd);list-style:none;overflow-wrap:anywhere">'
+                    + '<div style="font-weight:600">' + escapeHtml(row.title || '이름 없음') + '</div>'
+                    + '<div style="margin-top:5px;font-size:0.85rem">' + escapeHtml(row.date) + ' · ' + row.source + '</div>'
+                    + '<div style="margin-top:5px;font-weight:700">' + escapeHtml(money) + '</div>'
+                    + (row.note ? '<div style="margin-top:6px;font-size:0.85rem;line-height:1.6;white-space:pre-wrap">' + escapeHtml(row.note) + '</div>' : '')
+                    + '</li>';
+            }).join('');
+            return '<details class="budget-chart-item" data-category="' + cat + '" ' + (openCategories.has(cat) ? 'open' : '') + ' style="align-self:start;min-width:0">'
+                + '<summary style="cursor:pointer;list-style:none;min-height:44px">'
+                + '<div class="budget-chart-item-header"><span class="budget-chart-item-label">' + labels[cat] + ' ▾</span>'
+                + '<span class="budget-chart-item-amount">' + formatDetailMoney(amount) + '</span></div>'
+                + '<div class="budget-chart-bar"><div class="budget-chart-bar-fill" style="width:' + pct + '%;background:' + categoryColors[cat] + '"></div></div>'
+                + '</summary><div style="margin-top:12px"><div style="font-size:0.85rem">상세 ' + rows.length + '건 · 합계 ' + formatDetailMoney(amount) + '</div>'
+                + (rows.length ? '<ul style="padding:0;margin:8px 0 0">' + items + '</ul>' : '<p>아직 등록된 내역이 없습니다.</p>')
+                + '</div></details>';
         }).join('');
     }
 
@@ -288,3 +334,4 @@ const Budget = (() => {
         getCurrencySymbol,
     };
 })();
+
